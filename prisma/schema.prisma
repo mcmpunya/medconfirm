@@ -1,0 +1,153 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("MEDCONFIRM_DB_URL")
+}
+
+enum Slot {
+  morning
+  afternoon
+  evening
+  bedtime
+}
+
+// Auth.js Prisma adapter expects models named User/Account/Session/VerificationToken;
+// physical table names follow the PRD via @@map.
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String    @unique
+  name          String?
+  image         String?
+  emailVerified DateTime?
+  timezone      String    @default("Asia/Kuala_Lumpur")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  accounts      Account[]
+  sessions      Session[]
+  apiKeys       ApiKey[]
+  medications   Medication[]
+  medicationLogs MedicationLog[]
+  caregiverPatient CaregiverLink[] @relation("CaregiverPatient")
+  @@map("users")
+}
+
+model Account {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  type              String   @default("oauth")
+  provider          String
+  providerAccountId String   @map("provider_account_id")
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state    String?
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(uuid()) @db.Uuid
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id") @db.Uuid
+  expires      DateTime
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// scopes is text[] per PRD; allowed values validated in application code.
+model ApiKey {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  keyHash     String    @unique @map("key_hash")
+  keyPrefix   String    @map("key_prefix")
+  deviceId    String    @map("device_id")
+  deviceName  String    @map("device_name")
+  scopes      String[]
+  revokedAt   DateTime? @map("revoked_at")
+  lastUsedAt  DateTime? @map("last_used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medicationLogs MedicationLog[]
+
+  @@index([userId])
+  @@map("api_keys")
+}
+
+model Medication {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  name            String
+  aliases         String[]
+  dose            String?
+  slot            Slot
+  scheduledTime   DateTime? @map("scheduled_time") @db.Time
+  graceMinutes    Int       @default(30) @map("grace_minutes")
+  active          Boolean   @default(true)
+  notesReminderId String?   @map("notes_reminder_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  logs  MedicationLog[]
+
+  @@index([userId, active])
+  @@map("medications")
+}
+
+model MedicationLog {
+  id            BigInt   @id @default(autoincrement()) @map("id")
+  userId        String   @map("user_id") @db.Uuid
+  medicationId  String   @map("medication_id") @db.Uuid
+  apiKeyId      String?  @map("api_key_id") @db.Uuid
+  deviceId      String?
+  slot          Slot
+  scheduledDate DateTime @map("scheduled_date") @db.Date
+  takenAt       DateTime @map("taken_at")
+  source        String
+  note          String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  medication Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+  apiKey     ApiKey?    @relation(fields: [apiKeyId], references: [id])
+
+  @@unique([userId, medicationId, scheduledDate, slot])
+  @@index([userId, scheduledDate])
+  @@map("medication_logs")
+}
+
+model CaregiverLink {
+  id             String    @id @default(uuid()) @db.Uuid
+  patientUserId  String    @map("patient_user_id") @db.Uuid
+  caregiverEmail String    @map("caregiver_email")
+  role           String    @default("viewer")
+  status         String    @default("pending")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  patient User @relation("CaregiverPatient", fields: [patientUserId], references: [id], onDelete: Cascade)
+
+  @@unique([patientUserId, caregiverEmail])
+  @@map("caregiver_links")
+}
